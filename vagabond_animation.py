@@ -39,19 +39,19 @@ CUTS = [0.0, 5.0, 8.4, 11.5, 14.5, 17.8, 21.0]
 FLASH = 0.30  # white bloom either side of a cut
 
 # palette pulled off the reference frames
-GOLD_HI = (255, 236, 176)
-GOLD = (246, 194, 92)
-AMBER = (226, 150, 52)
-SKY_PALE = (250, 240, 214)
-CLOUD = (255, 250, 236)
-WHEAT_HI = (226, 180, 86)
-WHEAT_LO = (142, 96, 38)
-INK = (176, 118, 62)
-INK_SOFT = (126, 88, 54)
+GOLD_HI = (255, 244, 205)
+GOLD = (252, 196, 72)
+AMBER = (238, 128, 36)
+SKY_PALE = (255, 226, 140)
+CLOUD = (255, 242, 214)
+WHEAT_HI = (252, 196, 84)
+WHEAT_LO = (196, 112, 34)
+INK = (64, 40, 26)
+INK_SOFT = (104, 70, 44)
 PALE_SKIN = (250, 238, 216)
 HAIR = (252, 248, 238)
-LEAF = (150, 96, 48)
-TREE = (108, 76, 50)
+LEAF = (92, 54, 28)
+TREE = (52, 34, 22)
 
 random.seed(11)
 
@@ -77,7 +77,7 @@ def ramp_char(v):
 
 def cell(v, col):
     """A character plus a colour dimmed to match its density."""
-    f = 0.26 + 0.74 * (1.0 if v > 1 else (0.0 if v < 0 else v))
+    f = 0.62 + 0.38 * (1.0 if v > 1 else (0.0 if v < 0 else v))
     return ramp_char(v), (int(col[0] * f), int(col[1] * f), int(col[2] * f))
 
 
@@ -127,11 +127,11 @@ def sky(c, r, t, horizon, sx, sy):
     y = r / max(1.0, horizon)
     col = mix(SKY_PALE, GOLD, min(1.0, y * 1.5))
     col = mix(col, AMBER, max(0.0, y - 0.45) * 1.6)
-    v = 0.15 + 0.13 * noise2(c * 0.06 + t * 0.2, r * 0.1)
+    v = 0.70 + 0.14 * noise2(c * 0.06 + t * 0.2, r * 0.1)
     g = sun_rays(c, r, sx, sy, t, 1.0)
     if g > 0:
         col = mix(col, GOLD_HI, min(0.95, g))
-        v += g * 0.62
+        v += g * 0.5
     return v, col
 
 
@@ -141,7 +141,7 @@ def clouds(c, r, t, band_y, thick, v, col):
         n = noise2(c * 0.08 + t * 0.07, r * 0.25)
         m = (1.0 - d) * (0.55 + n * 0.75)
         if m > 0.18:
-            return v + m * 0.40, mix(col, CLOUD, min(0.9, m))
+            return v + m * 0.25, mix(col, CLOUD, min(0.9, m))
     return v, col
 
 
@@ -149,10 +149,12 @@ def wheat(c, r, t, horizon, gust, v, col):
     depth = (r - horizon) / max(1.0, ROWS - horizon)
     sway = math.sin(t * 1.6 + c * 0.22 + r * 0.1) * gust
     blade = noise2(c * 0.5 + sway * 1.4, r * 0.85 + t * 0.35)
-    v = 0.22 + depth * 0.26 + blade * 0.34
+    v = 0.76 + depth * 0.10 + blade * 0.18
     col = mix(WHEAT_HI, WHEAT_LO, depth * 0.85 + 0.15)
     if blade > 0.45:
-        col = mix(col, GOLD_HI, 0.4)
+        col = mix(col, GOLD_HI, 0.45)
+    elif blade < -0.55:
+        col = mix(col, INK, 0.30)
     return v, col
 
 
@@ -260,14 +262,14 @@ def shot_face(buf, t, p):
             v, col = clouds(c, r, t, ROWS * 0.34, 7.0, v, col)
             part = face_profile(c, r, cx, cy, s * 1.45)
             if part == "hair":
-                streak = noise2(c * 0.7, r * 0.16 + 3.0)
-                col = mix(HAIR, INK, 0.10 + max(0.0, streak) * 0.62)
-                v = 0.80 + abs(streak) * 0.2
+                strand = math.sin(c * 0.9 + r * 0.35 + noise2(c * 0.2, r * 0.2) * 3.0)
+                col = INK if strand > 0.9 else mix(HAIR, GOLD, 0.12)
+                v = 0.92
             elif part == "skin":
-                col = mix(PALE_SKIN, AMBER, 0.22)
-                v = 0.60 + 0.14 * noise2(c * 0.2, r * 0.2)
+                col = mix(PALE_SKIN, GOLD, 0.20)
+                v = 0.80 + 0.10 * noise2(c * 0.2, r * 0.2)
             elif part == "line":
-                col = GOLD_HI
+                col = INK
                 v = 0.99
             buf[r][c] = cell(v, col)
 
@@ -287,15 +289,15 @@ def shot_hat(buf, t, p, scale, rise, gust):
                 kind, q, e = m
                 if kind == "hat":
                     weave = math.sin(q * 34.0 + e * 5.0) * 0.5 + 0.5
-                    col = mix(INK, AMBER, 0.30 + weave * 0.35)
-                    v = 0.70 + weave * 0.28
+                    col = mix(INK, (150, 96, 46), weave * 0.6)
+                    v = 0.80 + weave * 0.18
                 elif kind == "rim":
                     col = mix(GOLD_HI, HAIR, 0.3)
                     v = 0.99
                 else:
                     fold = noise2(c * 0.35, r * 0.4 + 9.0)
-                    col = mix(INK_SOFT, INK, 0.4 + fold * 0.4)
-                    v = 0.74 + abs(fold) * 0.22
+                    col = mix(PALE_SKIN, INK, 0.55 + fold * 0.45)
+                    v = 0.85 + abs(fold) * 0.12
                 light = max(0.0, 1.0 - abs(c - (cx - 16 * scale)) / (18 * scale))
                 if light > 0:
                     col = mix(col, GOLD_HI, light * 0.45)
@@ -304,7 +306,7 @@ def shot_hat(buf, t, p, scale, rise, gust):
 
 def shot_field(buf, t, p, zoom):
     """Wide wheat field: tree at the left edge, clouds, a figure resting."""
-    horizon = ROWS * (0.44 + p * 0.02)
+    horizon = ROWS * (0.50 + p * 0.02)
     sx, sy = COLS * (0.30 - p * 0.02), horizon - 3.0
     gust = 0.7 + 0.5 * math.sin(t * 0.6)
     fx, fy = COLS * (0.55 + p * 0.02), horizon + ROWS * 0.12
@@ -318,20 +320,21 @@ def shot_field(buf, t, p, zoom):
                 v, col = wheat(c, r, t, horizon, gust, v=0.0, col=GOLD)
             # tree: trunk up the left edge with a canopy in the top corner
             if abs(c - trunk) < 3.4 * zoom and r < horizon + 3:
-                col, v = mix(TREE, GOLD_HI, 0.30), 0.96
+                col, v = TREE, 0.97
             can = math.hypot((c - trunk - 6 * zoom) * 0.42, (r + 3) * 1.0)
             if can < 14 * zoom and r < horizon * 0.46:
                 leaf = noise2(c * 0.35, r * 0.5 + 21.0)
                 if leaf > -0.25:
-                    col = mix(TREE, AMBER, 0.25 + leaf * 0.3)
+                    col = mix(TREE, (70, 84, 40), 0.3 + leaf * 0.3)
                     v = 0.80 + leaf * 0.2
             if abs(r - horizon) < 1.0:
                 col, v = mix(GOLD_HI, WHEAT_HI, 0.3), 0.78
             if resting_figure(c, r, fx, fy, zoom):
                 edge = (not resting_figure(c, r - 1, fx, fy, zoom)
                         or not resting_figure(c - 1, r, fx, fy, zoom))
-                col = GOLD_HI if edge else mix(INK, AMBER, 0.45)
-                v = 1.0 if edge else 0.90
+                patch = noise2(c * 0.3, r * 0.45 + 40.0)
+                col = GOLD_HI if edge else (mix(PALE_SKIN, GOLD, 0.15) if patch > -0.25 else INK_SOFT)
+                v = 1.0 if edge else 0.92
             buf[r][c] = cell(v, col)
 
 
@@ -412,7 +415,7 @@ def main():
         bloom = smooth(bloom)
         fade = smooth(max(0.0, (t - (CUTS[-1] - 1.6)) / 1.6))
 
-        screen.fill(mix(mix((14, 11, 9), (255, 255, 255), bloom), (0, 0, 0), fade))
+        screen.fill(mix(mix((70, 38, 14), (255, 255, 255), bloom), (0, 0, 0), fade))
         blit = screen.blit
         for r in range(ROWS):
             row = buf[r]
