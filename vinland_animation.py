@@ -10,7 +10,7 @@ its spot is and drawn in one solid color taken from the clip, with a soft glow.
 
 Animation:
   start        the letters glitch in as scrambled noise and lock into the first
-               frame from the top down, each flashing white as it settles
+               frame from the top down
   playback     the clip plays at half speed with smooth blending between frames,
                then plays back in reverse, so each loop lasts about 7.5 seconds
 
@@ -186,7 +186,6 @@ class LetterVideo:
             # letters lock in from the top down, with jitter
             reveal = 0.2 + self.y * 1.3 + self.order * 0.6
             hidden = intro_t < reveal
-            flash = np.clip(1 - (intro_t - reveal) / 0.25, 0, 1) * (intro_t >= reveal)
         if glitch_t is not None and glitch_t < CUT_GLITCH:
             g = 1 - glitch_t / CUT_GLITCH
             gh = self.order < 0.18 * g
@@ -199,7 +198,7 @@ class LetterVideo:
             if shift:
                 self.out[:, :, band] = np.roll(self.out[:, :, band], shift, axis=0)
         if hidden is not None:
-            # scrambled noise letters, then a white flash as each one settles
+            # scrambled noise letters until each one settles
             rnd = self.rng.integers(atlas.count // 3, atlas.count, idx.shape)
             noise_on = self.rng.random(idx.shape) < 0.35 + 0.45 * (self.lum > 20)
             scr = np.where(noise_on, rnd, 0)
