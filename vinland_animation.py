@@ -9,8 +9,6 @@ Every frame becomes 213 x 72 characters. Each character is picked by how bright
 its spot is and drawn in one solid color taken from the clip, with a soft glow.
 
 Animation:
-  start        the letters glitch in as scrambled noise and lock into the first
-               frame from the top down
   playback     the clip plays at half speed with smooth blending between frames,
                then plays back in reverse, so each loop lasts about 7.5 seconds
 
@@ -62,7 +60,7 @@ CELL_W, CELL_H = 6, 10           # size of one character in screen pixels (213 x
 GLYPHS = " .,:;-~=+*xoO#%@"             # emptiest to fullest, like the Christmas animation
 MONO_FONTS = ["consolas", "cascadiamono", "lucidaconsole", "couriernew", "menlo", "dejavusansmono"]
 
-INTRO = 2.2                      # letters lock into the first frame
+INTRO = 0.0                      # no intro: the animation starts right away
 CUT_GLITCH = 0.35                # length of the glitch on a scene cut
 CUT_THRESHOLD = 28.0             # how different two frames must be to count as a cut
 DUST = 1.4                       # picture breaks into dust at the end
@@ -286,7 +284,7 @@ def main():
                 (b0, l0), (b1, l1) = frames[i], frames[i + 1]
                 video.set_frame((b0 + (b1 - b0) * f, l0 + (l1 - l0) * f))
                 shown = key
-        intro_t = t if t < INTRO + 0.3 else None
+        intro_t = None
         screen.fill((0, 0, 0))
         video.render(screen, intro_t, None, None, 1.0)
         pygame.display.flip()
