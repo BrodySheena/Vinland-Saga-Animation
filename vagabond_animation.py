@@ -1,12 +1,21 @@
 """
-Vagabond-inspired letter animation.
+Vagabond letter animation.
 
-Everything on screen is drawn with colored text characters: the sky, the sun,
-the wind, the field, the lone swordsman and the petals blowing past him.
+Everything is drawn with colored text characters. The timeline follows the
+reference clip: six slow shots, each one drifting, separated by white
+light-bloom cuts, with leaves blowing right-to-left the whole way through.
+
+    0.0 -  5.0   close profile, sunset behind
+    5.0 -  8.4   low angle behind the straw hat, god rays
+    8.4 - 11.5   wide wheat field, tree at the left edge
+   11.5 - 14.5   back of the hat, drifting up
+   14.5 - 17.8   closer on the hat, wind picking up
+   17.8 - 21.0   wide field again, then fade
 
 Controls:
     SPACE  pause / resume
     R      restart
+    LEFT   / RIGHT   jump a shot
     ESC    quit
 """
 
@@ -19,26 +28,32 @@ import pygame
 # config
 # ----------------------------------------------------------------------------
 CELL_W, CELL_H = 9, 15
-COLS, ROWS = 140, 54
+COLS, ROWS = 148, 56
 WIDTH, HEIGHT = COLS * CELL_W, ROWS * CELL_H
 FPS = 30
+LOOP_PAUSE = 1.4
 
-DURATION = 26.0  # seconds, then it loops
-
-# density ramp: dim -> bright
 RAMP = " .,:;irsXA253hMHGS#9B&@"
 
-SKY_TOP = (252, 243, 214)
-SKY_MID = (247, 206, 112)
-SKY_LOW = (226, 148, 57)
-SUN_CORE = (255, 253, 240)
-FIELD_HI = (214, 164, 72)
-FIELD_LO = (120, 80, 34)
-FIGURE = (58, 44, 36)
-FIGURE_RIM = (255, 228, 160)
-PETAL = (232, 160, 96)
+CUTS = [0.0, 5.0, 8.4, 11.5, 14.5, 17.8, 21.0]
+FLASH = 0.30  # white bloom either side of a cut
 
-random.seed(7)
+# palette pulled off the reference frames
+GOLD_HI = (255, 236, 176)
+GOLD = (246, 194, 92)
+AMBER = (226, 150, 52)
+SKY_PALE = (250, 240, 214)
+CLOUD = (255, 250, 236)
+WHEAT_HI = (226, 180, 86)
+WHEAT_LO = (142, 96, 38)
+INK = (176, 118, 62)
+INK_SOFT = (126, 88, 54)
+PALE_SKIN = (250, 238, 216)
+HAIR = (252, 248, 238)
+LEAF = (150, 96, 48)
+TREE = (108, 76, 50)
+
+random.seed(11)
 
 
 def lerp(a, b, t):
@@ -46,189 +61,293 @@ def lerp(a, b, t):
 
 
 def mix(c1, c2, t):
-    t = max(0.0, min(1.0, t))
-    return (int(lerp(c1[0], c2[0], t)), int(lerp(c1[1], c2[1], t)), int(lerp(c1[2], c2[2], t)))
+    t = 0.0 if t < 0 else (1.0 if t > 1 else t)
+    return (int(c1[0] + (c2[0] - c1[0]) * t),
+            int(c1[1] + (c2[1] - c1[1]) * t),
+            int(c1[2] + (c2[2] - c1[2]) * t))
 
 
 def ramp_char(v):
-    v = max(0.0, min(0.999, v))
+    if v <= 0.02:
+        return " "
+    if v >= 0.999:
+        v = 0.999
     return RAMP[int(v * len(RAMP))]
 
 
-# ----------------------------------------------------------------------------
-# value noise (for haze and wind)
-# ----------------------------------------------------------------------------
-_PERM = list(range(256))
-random.shuffle(_PERM)
-_PERM *= 2
+def cell(v, col):
+    """A character plus a colour dimmed to match its density."""
+    f = 0.26 + 0.74 * (1.0 if v > 1 else (0.0 if v < 0 else v))
+    return ramp_char(v), (int(col[0] * f), int(col[1] * f), int(col[2] * f))
 
 
-def _fade(t):
+def smooth(t):
+    t = 0.0 if t < 0 else (1.0 if t > 1 else t)
     return t * t * (3 - 2 * t)
 
 
+# ----------------------------------------------------------------------------
+# value noise
+# ----------------------------------------------------------------------------
+_P = list(range(256))
+random.shuffle(_P)
+_P *= 2
+
+
 def noise2(x, y):
-    xi, yi = int(math.floor(x)) & 255, int(math.floor(y)) & 255
-    xf, yf = x - math.floor(x), y - math.floor(y)
-    u, v = _fade(xf), _fade(yf)
+    xi, yi = int(x) & 255, int(y) & 255
+    xf, yf = x - int(x), y - int(y)
+    u, v = xf * xf * (3 - 2 * xf), yf * yf * (3 - 2 * yf)
 
     def h(a, b):
-        return (_PERM[(_PERM[a] + b) & 255] / 255.0) * 2 - 1
+        return (_P[(_P[a] + b) & 255] / 127.5) - 1.0
 
-    n00, n10 = h(xi, yi), h(xi + 1, yi)
-    n01, n11 = h(xi, yi + 1), h(xi + 1, yi + 1)
-    return lerp(lerp(n00, n10, u), lerp(n01, n11, u), v)
+    return lerp(lerp(h(xi, yi), h(xi + 1, yi), u),
+                lerp(h(xi, yi + 1), h(xi + 1, yi + 1), u), v)
 
 
 # ----------------------------------------------------------------------------
-# the swordsman: a procedural silhouette mask, no traced artwork
+# shared background pieces
 # ----------------------------------------------------------------------------
-def figure_mask(cx, cy, scale, sway):
-    """Return a set of (col,row) cells covered by the lone figure."""
-    cells = set()
+def sun_rays(c, r, sx, sy, t, strength):
+    """Straight god rays fanning out of the sun, slowly turning."""
+    dx, dy = (c - sx) * 0.52, (r - sy)
+    d = math.hypot(dx, dy)
+    if d < 0.6:
+        return strength
+    ang = math.atan2(dy, dx)
+    fan = math.sin(ang * 7.0 + t * 0.18) * 0.5 + 0.5
+    fan *= math.sin(ang * 3.0 - t * 0.11) * 0.5 + 0.5
+    falloff = max(0.0, 1.0 - d / 70.0)
+    core = max(0.0, 1.0 - d / 18.0) ** 1.6
+    return strength * (fan * falloff * 0.55 + core * 1.1)
 
-    def disc(x, y, rx, ry):
-        for r in range(int(y - ry) - 1, int(y + ry) + 2):
-            for c in range(int(x - rx) - 1, int(x + rx) + 2):
-                dx = (c - x) / max(rx, 0.001)
-                dy = (r - y) / max(ry, 0.001)
-                if dx * dx + dy * dy <= 1.0:
-                    cells.add((c, r))
 
-    def seg(x1, y1, x2, y2, w):
-        steps = int(max(abs(x2 - x1), abs(y2 - y1)) * 2) + 1
-        for i in range(steps + 1):
-            t = i / steps
-            disc(lerp(x1, x2, t), lerp(y1, y2, t), w, w * CELL_W / CELL_H * 0.9)
+def sky(c, r, t, horizon, sx, sy):
+    y = r / max(1.0, horizon)
+    col = mix(SKY_PALE, GOLD, min(1.0, y * 1.5))
+    col = mix(col, AMBER, max(0.0, y - 0.45) * 1.6)
+    v = 0.15 + 0.13 * noise2(c * 0.06 + t * 0.2, r * 0.1)
+    g = sun_rays(c, r, sx, sy, t, 1.0)
+    if g > 0:
+        col = mix(col, GOLD_HI, min(0.95, g))
+        v += g * 0.62
+    return v, col
 
-    s = scale
-    # straw hat: wide shallow cone
-    hat_y = cy - 11 * s
-    disc(cx, hat_y, 9.5 * s, 2.6 * s)
-    disc(cx, hat_y - 1.4 * s, 6.2 * s, 2.2 * s)
-    disc(cx, hat_y - 2.6 * s, 3.0 * s, 1.6 * s)
-    # neck + shoulders
-    seg(cx, hat_y + 1.2 * s, cx + sway * 0.4, cy - 7.5 * s, 1.3 * s)
-    seg(cx - 5.2 * s, cy - 6.2 * s, cx + 5.2 * s, cy - 6.4 * s, 2.0 * s)
-    # torso, tapering, leaning with the wind
-    for i in range(14):
-        t = i / 13
-        w = lerp(4.6, 3.2, t) * s
-        seg(cx + sway * (0.5 - t * 0.2), cy - 6.0 * s + t * 7.5 * s,
-            cx + sway * (0.5 - (t + 0.08) * 0.2), cy - 6.0 * s + (t + 0.08) * 7.5 * s, w)
-    # legs lost in the grass
-    seg(cx - 1.8 * s, cy + 1.2 * s, cx - 2.6 * s, cy + 5.0 * s, 1.6 * s)
-    seg(cx + 1.8 * s, cy + 1.2 * s, cx + 2.8 * s, cy + 5.0 * s, 1.6 * s)
-    # arm
-    seg(cx + 4.4 * s, cy - 5.4 * s, cx + 5.6 * s, cy - 0.6 * s, 1.2 * s)
-    # the long sword, slung low and back
-    seg(cx + 5.4 * s, cy - 1.0 * s, cx + 15.0 * s, cy - 5.6 * s, 0.75 * s)
-    seg(cx + 3.4 * s, cy - 0.2 * s, cx + 5.6 * s, cy - 1.2 * s, 1.0 * s)
+
+def clouds(c, r, t, band_y, thick, v, col):
+    d = abs(r - band_y) / thick
+    if d < 1.0:
+        n = noise2(c * 0.08 + t * 0.07, r * 0.25)
+        m = (1.0 - d) * (0.55 + n * 0.75)
+        if m > 0.18:
+            return v + m * 0.40, mix(col, CLOUD, min(0.9, m))
+    return v, col
+
+
+def wheat(c, r, t, horizon, gust, v, col):
+    depth = (r - horizon) / max(1.0, ROWS - horizon)
+    sway = math.sin(t * 1.6 + c * 0.22 + r * 0.1) * gust
+    blade = noise2(c * 0.5 + sway * 1.4, r * 0.85 + t * 0.35)
+    v = 0.22 + depth * 0.26 + blade * 0.34
+    col = mix(WHEAT_HI, WHEAT_LO, depth * 0.85 + 0.15)
+    if blade > 0.45:
+        col = mix(col, GOLD_HI, 0.4)
+    return v, col
+
+
+# ----------------------------------------------------------------------------
+# silhouettes, built from shapes rather than traced art
+# ----------------------------------------------------------------------------
+def hat_mask(cx, cy, s):
+    """Woven conical hat seen from behind, plus shoulders below it."""
+    cells = {}
+    rows = int(13 * s)
+    for i in range(rows):
+        p = i / max(1, rows - 1)
+        w = lerp(3.0, 22.0, p ** 0.72) * s
+        rr = int(cy - 11 * s + p * 11 * s)
+        for c in range(int(cx - w), int(cx + w) + 1):
+            e = abs(c - cx) / max(w, 0.01)
+            cells[(c, rr)] = ("rim" if e > 0.86 or p > 0.93 else "hat", p, e)
+    # brim lip
+    for c in range(int(cx - 23 * s), int(cx + 23 * s) + 1):
+        e = abs(c - cx) / (23 * s)
+        if e <= 1.0:
+            rr = int(cy + 0.4 * s + math.cos(e * 1.5) * 1.2 * s)
+            cells[(c, rr)] = ("rim", 1.0, e)
+    # shoulders / back
+    for i in range(int(14 * s)):
+        p = i / max(1, int(14 * s) - 1)
+        w = lerp(14.0, 24.0, p) * s
+        rr = int(cy + 2 * s + p * 13 * s)
+        for c in range(int(cx - w), int(cx + w) + 1):
+            e = abs(c - cx) / max(w, 0.01)
+            cells[(c, rr)] = ("body", p, e)
     return cells
 
 
+def face_profile(c, r, cx, cy, s):
+    """Right-facing profile: returns None, 'hair', 'skin' or 'line'."""
+    dy = (r - cy) / s
+    if dy < -16 or dy > 15:
+        return None
+    # silhouette boundary sweeping down forehead -> nose -> lips -> chin
+    b = (math.cos(dy * 0.11) * 9.5
+         - 3.2 * math.exp(-((dy + 1.0) ** 2) / 5.0)      # brow
+         + 4.0 * math.exp(-((dy - 2.6) ** 2) / 1.8)      # nose
+         + 1.4 * math.exp(-((dy - 6.4) ** 2) / 2.4))     # lips
+    left = cx - b * s * 1.9
+    if c < left:
+        return None
+    if c > cx + 34 * s:
+        return None
+    if abs(c - left) < 1.2 * s:
+        return "line"
+    if dy < -3.5 + math.sin(c * 0.15) * 1.6:
+        return "hair"
+    if abs(dy - 1.4) < 1.0 and (c - left) < 9 * s:
+        return "line"  # eye
+    return "skin"
+
+
+def resting_figure(c, r, cx, cy, s):
+    """Low mass of a seated figure half-sunk in the wheat."""
+    dx, dy = (c - cx) / (22 * s), (r - cy) / (6.5 * s)
+    if dx * dx + dy * dy <= 1.0 and r <= cy + 4 * s:
+        return True
+    dx, dy = (c - cx - 5 * s) / (6.5 * s), (r - cy + 7.0 * s) / (5.0 * s)
+    return dx * dx + dy * dy <= 1.0
+
+
 # ----------------------------------------------------------------------------
-# petals
+# leaves
 # ----------------------------------------------------------------------------
-class Petal:
+class Leaf:
+    __slots__ = ("x", "y", "sp", "ph", "am", "ch", "br", "sz")
+
     def __init__(self):
         self.reset(True)
 
     def reset(self, anywhere=False):
-        self.x = random.uniform(-10, COLS + 10) if anywhere else random.uniform(COLS, COLS + 25)
-        self.y = random.uniform(-4, ROWS * 0.85)
-        self.sp = random.uniform(7.0, 22.0)
+        self.x = random.uniform(-6, COLS + 6) if anywhere else random.uniform(COLS + 1, COLS + 30)
+        self.y = random.uniform(-6, ROWS * 0.8)
+        self.sp = random.uniform(9.0, 30.0)
         self.ph = random.uniform(0, math.tau)
-        self.am = random.uniform(0.4, 1.8)
-        self.ch = random.choice("*oxv,'`.")
-        self.br = random.uniform(0.55, 1.0)
+        self.am = random.uniform(0.6, 2.4)
+        self.sz = random.random()
+        self.ch = random.choice("0oOc*" if self.sz > 0.7 else "ov,`'.")
+        self.br = random.uniform(0.4, 1.0)
 
     def step(self, dt, t):
         self.x -= self.sp * dt
-        self.y += math.sin(t * 2.2 + self.ph) * self.am * dt * 3.0 + dt * 2.2
-        if self.x < -6 or self.y > ROWS + 2:
+        self.y += (math.sin(t * 2.0 + self.ph) * self.am + 2.6) * dt
+        if self.x < -4 or self.y > ROWS + 2:
             self.reset()
 
 
 # ----------------------------------------------------------------------------
-# frame rendering
+# the six shots
 # ----------------------------------------------------------------------------
-def render(screen, font, t, petals):
-    # timeline: white-out dawn -> scene resolves -> wind picks up -> fade
-    reveal = min(1.0, max(0.0, (t - 1.2) / 4.5))
-    bloom = max(0.0, 1.0 - t / 3.2)
-    gust = 0.45 + 0.55 * max(0.0, math.sin((t - 6.0) * 0.55))
-    outro = max(0.0, min(1.0, (t - 22.5) / 3.0))
-
-    horizon = ROWS * 0.70
-    sun_x, sun_y = COLS * 0.28, horizon - 6.0
-    sway = math.sin(t * 0.7) * 0.8 * gust
-    fig = figure_mask(COLS * 0.60, horizon + 1.0, 1.0, sway)
-
-    screen.fill((250, 246, 232))
-
+def shot_face(buf, t, p):
+    """0-5s: extreme close profile, sunset behind, very slow push in."""
+    s = 1.0 + p * 0.08
+    cx, cy = COLS * (0.46 - p * 0.03), ROWS * (0.46 + p * 0.03)
+    sx, sy = COLS * 0.12, ROWS * 0.62
     for r in range(ROWS):
-        y = r / ROWS
         for c in range(COLS):
-            # --- sky -------------------------------------------------------
-            if y < 0.45:
-                col = mix(SKY_TOP, SKY_MID, y / 0.45)
+            v, col = sky(c, r, t, ROWS * 0.95, sx, sy)
+            v, col = clouds(c, r, t, ROWS * 0.34, 7.0, v, col)
+            part = face_profile(c, r, cx, cy, s * 1.45)
+            if part == "hair":
+                streak = noise2(c * 0.7, r * 0.16 + 3.0)
+                col = mix(HAIR, INK, 0.10 + max(0.0, streak) * 0.62)
+                v = 0.80 + abs(streak) * 0.2
+            elif part == "skin":
+                col = mix(PALE_SKIN, AMBER, 0.22)
+                v = 0.60 + 0.14 * noise2(c * 0.2, r * 0.2)
+            elif part == "line":
+                col = GOLD_HI
+                v = 0.99
+            buf[r][c] = cell(v, col)
+
+
+def shot_hat(buf, t, p, scale, rise, gust):
+    """Low angle behind the straw hat, backlit, leaves crossing."""
+    cx = COLS * (0.52 - p * 0.02)
+    cy = ROWS * (rise - p * 0.07)
+    sx, sy = COLS * 0.18, ROWS * 0.30
+    mask = hat_mask(cx, cy, scale)
+    for r in range(ROWS):
+        for c in range(COLS):
+            v, col = sky(c, r, t, ROWS * 0.92, sx, sy)
+            v, col = clouds(c, r, t, ROWS * 0.22, 6.0, v, col)
+            m = mask.get((c, r))
+            if m is not None:
+                kind, q, e = m
+                if kind == "hat":
+                    weave = math.sin(q * 34.0 + e * 5.0) * 0.5 + 0.5
+                    col = mix(INK, AMBER, 0.30 + weave * 0.35)
+                    v = 0.70 + weave * 0.28
+                elif kind == "rim":
+                    col = mix(GOLD_HI, HAIR, 0.3)
+                    v = 0.99
+                else:
+                    fold = noise2(c * 0.35, r * 0.4 + 9.0)
+                    col = mix(INK_SOFT, INK, 0.4 + fold * 0.4)
+                    v = 0.74 + abs(fold) * 0.22
+                light = max(0.0, 1.0 - abs(c - (cx - 16 * scale)) / (18 * scale))
+                if light > 0:
+                    col = mix(col, GOLD_HI, light * 0.45)
+            buf[r][c] = cell(v, col)
+
+
+def shot_field(buf, t, p, zoom):
+    """Wide wheat field: tree at the left edge, clouds, a figure resting."""
+    horizon = ROWS * (0.44 + p * 0.02)
+    sx, sy = COLS * (0.30 - p * 0.02), horizon - 3.0
+    gust = 0.7 + 0.5 * math.sin(t * 0.6)
+    fx, fy = COLS * (0.55 + p * 0.02), horizon + ROWS * 0.12
+    trunk = COLS * (0.055 - p * 0.03)
+    for r in range(ROWS):
+        for c in range(COLS):
+            if r < horizon:
+                v, col = sky(c, r, t, horizon, sx, sy)
+                v, col = clouds(c, r, t, horizon * 0.52, horizon * 0.30, v, col)
             else:
-                col = mix(SKY_MID, SKY_LOW, (y - 0.45) / 0.35)
-            v = 0.22 + 0.16 * noise2(c * 0.07 + t * 0.25, r * 0.11)
-
-            # --- sun glow --------------------------------------------------
-            dx, dy = (c - sun_x) * 0.55, (r - sun_y) * 1.0
-            d = math.hypot(dx, dy)
-            glow = max(0.0, 1.0 - d / 26.0) ** 1.7
-            if glow > 0:
-                col = mix(col, SUN_CORE, glow * 0.95)
-                v += glow * 0.85
-
-            # --- field -----------------------------------------------------
-            if r > horizon:
-                depth = (r - horizon) / max(1.0, ROWS - horizon)
-                blade = noise2(c * 0.45 + math.sin(t * 1.3 + r * 0.3) * gust * 0.8, r * 0.9 + t * 0.4)
-                v = 0.42 + depth * 0.35 + blade * 0.38
-                col = mix(FIELD_HI, FIELD_LO, depth * 0.85 + 0.1)
-                if blade > 0.42:
-                    col = mix(col, SKY_MID, 0.35)
-
-            # --- figure ----------------------------------------------------
-            if (c, r) in fig:
-                rim = (c + 1, r) not in fig or (c, r - 1) not in fig
-                col = mix(FIGURE, FIGURE_RIM, 0.55 if rim else 0.0)
-                v = 0.98 if rim else 0.80
-                v *= reveal
-
-            v *= 0.35 + 0.65 * reveal
-            v += bloom * 1.2
-            col = mix(col, (255, 252, 244), bloom)
-            col = mix(col, (255, 255, 255), outro)
-
-            ch = ramp_char(v)
-            if ch != " ":
-                screen.blit(font.render(ch, True, col), (c * CELL_W, r * CELL_H))
-
-    # --- petals ----------------------------------------------------------
-    for p in petals:
-        c, r = int(p.x), int(p.y)
-        if 0 <= c < COLS and 0 <= r < ROWS:
-            col = mix(PETAL, (255, 240, 205), p.br * 0.5)
-            col = mix(col, (255, 255, 255), max(bloom, outro))
-            screen.blit(font.render(p.ch, True, col), (c * CELL_W, r * CELL_H))
-
-    # --- closing line ------------------------------------------------------
-    if t > 18.0:
-        a = min(1.0, (t - 18.0) / 2.5) * (1.0 - outro)
-        line = "he walks on,  alone,  toward the far shore"
-        col = mix((250, 246, 232), (72, 54, 40), a)
-        x0 = (COLS - len(line)) // 2
-        for i, ch in enumerate(line):
-            if ch != " ":
-                screen.blit(font.render(ch, True, col), ((x0 + i) * CELL_W, int(ROWS * 0.90) * CELL_H))
+                v, col = wheat(c, r, t, horizon, gust, v=0.0, col=GOLD)
+            # tree: trunk up the left edge with a canopy in the top corner
+            if abs(c - trunk) < 3.4 * zoom and r < horizon + 3:
+                col, v = mix(TREE, GOLD_HI, 0.30), 0.96
+            can = math.hypot((c - trunk - 6 * zoom) * 0.42, (r + 3) * 1.0)
+            if can < 14 * zoom and r < horizon * 0.46:
+                leaf = noise2(c * 0.35, r * 0.5 + 21.0)
+                if leaf > -0.25:
+                    col = mix(TREE, AMBER, 0.25 + leaf * 0.3)
+                    v = 0.80 + leaf * 0.2
+            if abs(r - horizon) < 1.0:
+                col, v = mix(GOLD_HI, WHEAT_HI, 0.3), 0.78
+            if resting_figure(c, r, fx, fy, zoom):
+                edge = (not resting_figure(c, r - 1, fx, fy, zoom)
+                        or not resting_figure(c - 1, r, fx, fy, zoom))
+                col = GOLD_HI if edge else mix(INK, AMBER, 0.45)
+                v = 1.0 if edge else 0.90
+            buf[r][c] = cell(v, col)
 
 
+SHOTS = [
+    lambda b, t, p: shot_face(b, t, p),
+    lambda b, t, p: shot_hat(b, t, p, 2.10, 0.66, 0.8),
+    lambda b, t, p: shot_field(b, t, p, 1.0),
+    lambda b, t, p: shot_hat(b, t, p, 2.45, 0.72, 1.0),
+    lambda b, t, p: shot_hat(b, t, p, 2.95, 0.80, 1.3),
+    lambda b, t, p: shot_field(b, t, p, 1.35),
+]
+
+
+# ----------------------------------------------------------------------------
+# main loop
+# ----------------------------------------------------------------------------
 def main():
     pygame.init()
     screen = pygame.display.set_mode((WIDTH, HEIGHT))
@@ -236,7 +355,19 @@ def main():
     clock = pygame.time.Clock()
     font = pygame.font.SysFont("menlo,dejavusansmono,consolas,monospace", CELL_H)
 
-    petals = [Petal() for _ in range(220)]
+    glyphs = {}
+
+    def glyph(ch, col):
+        key = (ch, col[0] >> 3, col[1] >> 3, col[2] >> 3)
+        g = glyphs.get(key)
+        if g is None:
+            g = font.render(ch, True, col)
+            glyphs[key] = g
+        return g
+
+    leaves = [Leaf() for _ in range(260)]
+    buf = [[(" ", INK) for _ in range(COLS)] for _ in range(ROWS)]
+    total = CUTS[-1] + LOOP_PAUSE
     t, paused, running = 0.0, False, True
 
     while running:
@@ -251,16 +382,59 @@ def main():
                     paused = not paused
                 elif e.key == pygame.K_r:
                     t = 0.0
+                elif e.key in (pygame.K_RIGHT, pygame.K_LEFT):
+                    step = 1 if e.key == pygame.K_RIGHT else -1
+                    i = max(0, min(len(SHOTS) - 1,
+                                   sum(1 for x in CUTS[1:-1] if t >= x) + step))
+                    t = CUTS[i]
 
         if not paused:
             t += dt
-            if t > DURATION:
+            if t > total:
                 t = 0.0
-            gust = 0.45 + 0.55 * max(0.0, math.sin((t - 6.0) * 0.55))
-            for p in petals:
-                p.step(dt * (0.6 + gust), t)
+            for lf in leaves:
+                lf.step(dt, t)
 
-        render(screen, font, t, petals)
+        # which shot, and how far through it
+        tt = min(t, CUTS[-1] - 0.001)
+        i = max(0, sum(1 for x in CUTS[1:-1] if tt >= x))
+        a, b = CUTS[i], CUTS[i + 1]
+        p = (tt - a) / (b - a)
+
+        SHOTS[i](buf, tt, p)
+
+        # white bloom across each cut, and the fade out at the end
+        bloom = 0.0
+        if i > 0 and tt - a < FLASH:
+            bloom = 1.0 - (tt - a) / FLASH
+        if i < len(SHOTS) - 1 and b - tt < FLASH:
+            bloom = max(bloom, 1.0 - (b - tt) / FLASH)
+        bloom = smooth(bloom)
+        fade = smooth(max(0.0, (t - (CUTS[-1] - 1.6)) / 1.6))
+
+        screen.fill(mix(mix((14, 11, 9), (255, 255, 255), bloom), (0, 0, 0), fade))
+        blit = screen.blit
+        for r in range(ROWS):
+            row = buf[r]
+            y = r * CELL_H
+            for c in range(COLS):
+                ch, col = row[c]
+                if ch == " ":
+                    continue
+                if bloom:
+                    col = mix(col, (255, 255, 255), bloom * 0.92)
+                if fade:
+                    col = mix(col, (0, 0, 0), fade)
+                blit(glyph(ch, col), (c * CELL_W, y))
+
+        for lf in leaves:
+            c, r = int(lf.x), int(lf.y)
+            if 0 <= c < COLS and 0 <= r < ROWS:
+                col = mix(LEAF, GOLD_HI, lf.br * 0.45)
+                col = mix(col, (255, 255, 255), bloom * 0.9)
+                col = mix(col, (0, 0, 0), fade)
+                blit(glyph(lf.ch, col), (c * CELL_W, r * CELL_H))
+
         pygame.display.flip()
 
     pygame.quit()
