@@ -1,27 +1,3 @@
-# Vagabond Animation
+# Vinland Saga Animation
 
-A Pygame animation rendered entirely in colored text characters — golden dawn sky,
-a low sun, a wind-blown field, petals, and a lone swordsman in a straw hat.
-
-## Run
-
-```bash
-pip install pygame
-python vagabond_animation.py
-```
-
-## Controls
-
-- `SPACE` — pause / resume
-- `R` — restart
-- `ESC` — quit
-
-## Tuning
-
-Everything lives in `vagabond_animation.py`:
-
-- `COLS` / `ROWS` / `CELL_W` / `CELL_H` — resolution of the character grid
-- `RAMP` — the dim→bright character ramp
-- the color constants (`SKY_TOP`, `FIELD_HI`, `PETAL`, …)
-- `DURATION` — length of the loop
-- `figure_mask()` — the swordsman's silhouette (hat, torso, sword)
+A Python and Pygame animation that redraws a short Vinland Saga clip of a white-haired figure in golden light entirely in colored text characters, with 213 × 72 letters each picked by brightness and lit with a soft glow. The letters glitch in and lock into place at the start, then the clip plays at half speed with smooth blending between frames and back again in reverse, so each loop lasts about 7.5 seconds. Run `python3 vinland_animation.py` and it installs Pygame, NumPy and a small video reader automatically on the first launch.
