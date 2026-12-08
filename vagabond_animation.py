@@ -1,21 +1,13 @@
 """
 Vagabond letter animation.
 
-Everything is drawn with colored text characters. The timeline follows the
-reference clip: six slow shots, each one drifting, separated by white
-light-bloom cuts, with leaves blowing right-to-left the whole way through.
-
-    0.0 -  5.0   close profile, sunset behind
-    5.0 -  8.4   low angle behind the straw hat, god rays
-    8.4 - 11.5   wide wheat field, tree at the left edge
-   11.5 - 14.5   back of the hat, drifting up
-   14.5 - 17.8   closer on the hat, wind picking up
-   17.8 - 21.0   wide field again, then fade
+Everything is drawn with colored text characters: a single, slow close-up
+of a pale-haired wanderer, head bowed, with a golden sunset glowing behind
+him and leaves drifting past. One continuous shot, no cuts.
 
 Controls:
     SPACE  pause / resume
     R      restart
-    LEFT   / RIGHT   jump a shot
     ESC    quit
 """
 
@@ -31,11 +23,11 @@ CELL_W, CELL_H = 9, 15
 COLS, ROWS = 148, 56
 WIDTH, HEIGHT = COLS * CELL_W, ROWS * CELL_H
 FPS = 30
-LOOP_PAUSE = 1.4
+LOOP_PAUSE = 0.0
 
 RAMP = " .,:;irsXA253hMHGS#9B&@"
 
-CUTS = [0.0, 5.0, 8.4, 11.5, 14.5, 17.8, 21.0]
+CUTS = [0.0, 14.0]
 FLASH = 0.30  # white bloom either side of a cut
 
 # palette pulled off the reference frames
@@ -202,7 +194,7 @@ def face_profile(c, r, cx, cy, s):
     left = cx - b * s * 1.9
     if c < left:
         return None
-    if c > cx + 34 * s:
+    if c > cx + 70 * s:
         return None
     if abs(c - left) < 1.2 * s:
         return "line"
@@ -254,13 +246,13 @@ class Leaf:
 def shot_face(buf, t, p):
     """0-5s: extreme close profile, sunset behind, very slow push in."""
     s = 1.0 + p * 0.08
-    cx, cy = COLS * (0.46 - p * 0.03), ROWS * (0.46 + p * 0.03)
+    cx, cy = COLS * (0.50 - p * 0.03), ROWS * (0.54 + p * 0.03)
     sx, sy = COLS * 0.12, ROWS * 0.62
     for r in range(ROWS):
         for c in range(COLS):
             v, col = sky(c, r, t, ROWS * 0.95, sx, sy)
             v, col = clouds(c, r, t, ROWS * 0.34, 7.0, v, col)
-            part = face_profile(c, r, cx, cy, s * 1.45)
+            part = face_profile(c, r + (c - cx) * 0.16, cx, cy, s * 1.45)
             if part == "hair":
                 strand = math.sin(c * 0.9 + r * 0.35 + noise2(c * 0.2, r * 0.2) * 3.0)
                 col = INK if strand > 0.9 else mix(HAIR, GOLD, 0.12)
@@ -339,12 +331,7 @@ def shot_field(buf, t, p, zoom):
 
 
 SHOTS = [
-    lambda b, t, p: shot_face(b, t, p),
-    lambda b, t, p: shot_hat(b, t, p, 2.10, 0.66, 0.8),
-    lambda b, t, p: shot_field(b, t, p, 1.0),
-    lambda b, t, p: shot_hat(b, t, p, 2.45, 0.72, 1.0),
-    lambda b, t, p: shot_hat(b, t, p, 2.95, 0.80, 1.3),
-    lambda b, t, p: shot_field(b, t, p, 1.35),
+    lambda b, t, p: shot_face(b, t, 0.5 - 0.5 * math.cos(p * math.tau)),
 ]
 
 
@@ -385,11 +372,6 @@ def main():
                     paused = not paused
                 elif e.key == pygame.K_r:
                     t = 0.0
-                elif e.key in (pygame.K_RIGHT, pygame.K_LEFT):
-                    step = 1 if e.key == pygame.K_RIGHT else -1
-                    i = max(0, min(len(SHOTS) - 1,
-                                   sum(1 for x in CUTS[1:-1] if t >= x) + step))
-                    t = CUTS[i]
 
         if not paused:
             t += dt
@@ -412,8 +394,8 @@ def main():
             bloom = 1.0 - (tt - a) / FLASH
         if i < len(SHOTS) - 1 and b - tt < FLASH:
             bloom = max(bloom, 1.0 - (b - tt) / FLASH)
-        bloom = smooth(bloom)
-        fade = smooth(max(0.0, (t - (CUTS[-1] - 1.6)) / 1.6))
+        bloom = 0.0
+        fade = 0.0
 
         screen.fill(mix(mix((70, 38, 14), (255, 255, 255), bloom), (0, 0, 0), fade))
         blit = screen.blit
